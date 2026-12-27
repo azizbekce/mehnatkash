@@ -1,0 +1,11 @@
+name = "mehnatkash-regist-bot-worker"
+main = "worker.js"
+compatibility_date = "2026-12-27"
+
+[vars]
+# GitHub Pages origin only; do not include a repository path.
+SITE_ORIGIN = "https://<github-username>.github.io"
+# Full public site URL shown by /aloqa.
+SITE_URL = "https://<github-username>.github.io/<repository>/"
+# Replace after the first deploy with the actual Worker URL.
+WORKER_URL = "https://<worker-subdomain>.workers.dev"
