@@ -1,17 +1,14 @@
 /**
- * MEHNATKAŞ o‘quv markazi — Cloudflare Worker (24/7 Serverless Telegram Bot + Sayt API).
+ * MEHNATKAŞ o‘quv markazi — Cloudflare Worker (24/7 Serverless Telegram Bot + Sayt API + KV xotira).
  *
  * Vazifalari:
- * 1. POST /register — GitHub Pages saytidan kelgan kursga yozilish arizalarini Telegram orqali adminga yuboradi.
- * 2. POST /telegram — Telegram Webhook: foydalanuvchilarga 24/7 rejimda kurslar, narxlar, kalkulyator,
- *    manzil, aloqa ma'lumotlarini beradi, bot ichida arizalar va savollarni qabul qiladi.
- * 3. POST /setup — Bot komandalari, tavsiflari va webhook manzilini bir buyruq bilan sozlaydi.
- *
- * Maxfiy o'zgaruvchilar (Cloudflare Worker Secrets):
- * - BOT_TOKEN      : @BotFather bergan token
- * - ADMIN_CHAT_ID  : Arizalar boradigan Chat ID (vergul bilan bir nechta yozish mumkin: "12345678,-100987654")
- * - SETUP_KEY      : /setup va /admin buyrug'i uchun maxfiy kalit
- * - WEBHOOK_SECRET : Telegram webhook xavfsizlik tokeni (lotin harf, raqam, _ va -)
+ * 1. POST /register — Saytdan (https://azizbekce.github.io/mehnatkash/) kelgan arizalarni KV bazaga
+ *    saqlaydi va barcha ulangan administratorlarga Telegram orqali yuboradi (admin hali ulanmagan bo'lsa,
+ *    navbatda saqlab, admin ulangan zahoti yetkazadi).
+ * 2. POST /telegram — 24/7 Telegram Webhook: barcha komandalar, kurslar, narxlar, kalkulyator,
+ *    bosqichma-bosqich kursga yozilish, savol yuborish, manzil (GPS) va admin boshqaruvini bajaradi.
+ * 3. POST /setup — Bot komandalari, tavsiflari, menyu tugmasi va Telegram webhook'ni sozlaydi.
+ * 4. GET /health — Servis holatini tekshirish.
  */
 
 const CENTER_NAME = "MEHNATKAŞ o‘quv markazi";
@@ -24,30 +21,31 @@ const LONGITUDE = 72.340938;
 const TG_CHANNEL = "https://t.me/mehnatkash_group";
 const INSTAGRAM_URL = "https://www.instagram.com/mehnatkash_group";
 const YOUTUBE_URL = "https://www.youtube.com/@mehnatkash_group";
+const BOT_USERNAME = "mehnatkash_regist_bot";
 
 const COURSES = [
   {
     name: "IT professional",
     emoji: "💻",
     price: 500000,
-    desc: "Kompyuter savodxonligi, kompyuterni yig‘ish va ajratish, ichki qismlarini chuqur o‘rganish. Darslar «Mehnatkash» kitobi asosida o‘tiladi va Python dasturlash tili o‘rgatiladi.",
+    desc: "Kompyuter savodxonligi, kompyuterni yig‘ish va ajratish, ichki qismlarini chuqur o‘rganish. Darslar maxsus «Mehnatkash» kitobi asosida o‘tiladi hamda Python dasturlash tili o‘rgatiladi.",
     bullets: [
-      "Kompyuter arxitekturasi va ichki qismlar",
+      "Kompyuter arxitekturasi va barcha ichki qismlar",
       "Kompyuterni mustaqil yig‘ish, ajratish va sozlash",
-      "«Mehnatkash» qo‘llanmasi asosida tizimli darslar",
-      "Python dasturlash tili asoslari va amaliyot"
+      "«Mehnatkash» o‘quv qo‘llanmasi asosida tizimli ta’lim",
+      "Python dasturlash tili asoslari va amaliy mashqlar"
     ]
   },
   {
     name: "IT havaskor",
     emoji: "🖥",
     price: 400000,
-    desc: "Boshlang‘ich daraja: kompyuterning ichki qismlari bilan tanishasiz va ustoz yordamida uni yig‘ish hamda ajratishni o‘rganasiz.",
+    desc: "Boshlang‘ich daraja: kompyuterning ichki qismlari bilan tanishasiz va ustoz yordamida uni yig‘ish hamda ajratishni amalda o‘rganasiz. Chuqurroq bilim IT professional kursida beriladi.",
     bullets: [
       "Noldan boshlovchilar uchun qulay dastur",
-      "Kompyuter ichki qismlari bilan yaqindan tanishuv",
-      "Ustoz yordamida yig‘ish va ajratish amaliyoti",
-      "IT professional bosqichiga mustahkam poydevor"
+      "Kompyuter qismlari bilan yaqindan tanishuv",
+      "Ustoz nazoratida yig‘ish va ajratish amaliyoti",
+      "Keyingi bosqich (IT professional) uchun mustahkam poydevor"
     ]
   },
   {
@@ -56,10 +54,10 @@ const COURSES = [
     price: 500000,
     desc: "Elektronika noldan o‘rgatiladi: sxema yig‘ish, datchik va motorlar bilan ishlash, mikrokontrollerni dasturlash va o‘z robotingizni yasash.",
     bullets: [
-      "Elektronika va sxema yig‘ish asoslari",
-      "Datchik (sensor) va motorlar bilan ishlash",
+      "Elektronika va sxemotexnika asoslari noldan",
+      "Sensorlar (datchiklar), motorlar va modullar bilan ishlash",
       "Mikrokontrollerni dasturlash",
-      "Shaxsiy robot loyihalarini yasash"
+      "Haqiqiy ishlaydigan shaxsiy robot loyihalarini yasash"
     ]
   },
   {
@@ -68,22 +66,22 @@ const COURSES = [
     price: 400000,
     desc: "Boshlang‘ich darajadan: so‘z boyligi, grammatika, tinglab tushunish, o‘qish, yozish va erkin so‘zlashuv mashqlari.",
     bullets: [
-      "Grammatika va so‘z boyligi (Vocabulary)",
-      "Listening va Reading ko‘nikmalari",
-      "Writing va erkin so‘zlashuv (Speaking)",
-      "IELTS / CEFR imtihonlariga poydevor"
+      "Grammatika va faol so‘z boyligi (Vocabulary)",
+      "Tinglab tushunish (Listening) va o‘qish (Reading)",
+      "Yozish (Writing) va erkin muloqot (Speaking)",
+      "IELTS / CEFR imtihonlariga mustahkam poydevor"
     ]
   },
   {
     name: "Matematika",
     emoji: "📐",
     price: 400000,
-    desc: "Mavzularni asosidan tushunib o‘rganish, mantiqiy fikrlash, masala yechish va imtihonlarga tayyorgarlik.",
+    desc: "Mavzularni asosidan tushunib o‘rganish, mantiqiy fikrlash, masala yechish va imtihonlarga puxta tayyorgarlik.",
     bullets: [
-      "Mavzularni tub mohiyatidan tushunib o‘rganish",
-      "Mantiqiy fikrlashni rivojlantirish",
-      "Masala va testlar yechish amaliyoti",
-      "Imtihonlarga puxta tayyorgarlik"
+      "Mavzularni formulani yodlab emas, tub mohiyatidan tushunish",
+      "Mantiqiy va tahliliy fikrlashni rivojlantirish",
+      "Turli darajadagi test va masalalar yechish amaliyoti",
+      "Maktab hamda OTM kirish imtihonlariga tayyorgarlik"
     ]
   }
 ];
@@ -128,8 +126,28 @@ const MAIN_KEYBOARD = {
   is_persistent: true
 };
 
-// Warm isolate xotirasi (qo'shimcha qulaylik uchun; ForceReply bilan stateless ham ishlaydi)
-const memSessions = new Map();
+const CANCEL_KEYBOARD = {
+  keyboard: [[{ text: "❌ Bekor qilish" }]],
+  resize_keyboard: true
+};
+
+// ─────────────────────── YORDAMCHI VA XAVFSIZLIK FUNKSIYALARI ───────────────────────
+
+async function verifySecret(provided, expected) {
+  if (!provided || !expected) return false;
+  const enc = new TextEncoder();
+  const [h1, h2] = await Promise.all([
+    crypto.subtle.digest("SHA-256", enc.encode(String(provided))),
+    crypto.subtle.digest("SHA-256", enc.encode(String(expected)))
+  ]);
+  return crypto.subtle.timingSafeEqual(h1, h2);
+}
+
+function nowUzStr() {
+  const uz = new Date(Date.now() + 5 * 3600 * 1000);
+  const pad = n => String(n).padStart(2, "0");
+  return `${pad(uz.getUTCDate())}.${pad(uz.getUTCMonth() + 1)}.${uz.getUTCFullYear()} ${pad(uz.getUTCHours())}:${pad(uz.getUTCMinutes())}`;
+}
 
 function esc(v) {
   return String(v ?? "")
@@ -199,12 +217,46 @@ function json(data, status = 200, origin = "*") {
   });
 }
 
-function adminIds(env) {
-  return String(env.ADMIN_CHAT_ID || "")
+// ─────────────────────── KV XOTIRA YORDAMCHILARI ───────────────────────
+
+async function kvGetJson(env, key, fallback) {
+  if (!env.BOT_KV) return fallback;
+  try {
+    const val = await env.BOT_KV.get(key, "json");
+    return val ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+async function kvPutJson(env, key, value, ttlSeconds = undefined) {
+  if (!env.BOT_KV) return;
+  const opts = ttlSeconds ? { expirationTtl: ttlSeconds } : undefined;
+  await env.BOT_KV.put(key, JSON.stringify(value), opts);
+}
+
+async function getSession(env, chatId) {
+  return kvGetJson(env, `sess:${chatId}`, null);
+}
+
+async function setSession(env, chatId, data) {
+  if (!data) {
+    if (env.BOT_KV) await env.BOT_KV.delete(`sess:${chatId}`);
+    return;
+  }
+  await kvPutJson(env, `sess:${chatId}`, data, 3600);
+}
+
+async function getAllAdminIds(env) {
+  const envIds = String(env.ADMIN_CHAT_ID || "")
     .split(/[,;\s]+/)
     .map(s => s.trim())
     .filter(s => /^-?\d+$/.test(s) && s !== "0");
+  const kvIds = await kvGetJson(env, "admins", []);
+  return [...new Set([...envIds, ...kvIds.map(String)])];
 }
+
+// ─────────────────────── TELEGRAM API VA BILDIRISHNOMALAR ───────────────────────
 
 async function telegram(env, method, body) {
   const response = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/${method}`, {
@@ -213,7 +265,9 @@ async function telegram(env, method, body) {
     body: JSON.stringify(body)
   });
   const result = await response.json();
-  if (!response.ok || !result.ok) throw new Error(result.description || "Telegram API error");
+  if (!response.ok || !result.ok) {
+    throw new Error(`Telegram ${method} failed: ${result.description || response.status}`);
+  }
   return result;
 }
 
@@ -224,16 +278,60 @@ async function sendMsg(env, chatId, text, replyMarkup = undefined) {
 }
 
 async function notifyAdmins(env, htmlText) {
-  const ids = adminIds(env);
+  const ids = await getAllAdminIds(env);
   let sent = 0;
   for (const id of ids) {
     try {
       await sendMsg(env, id, htmlText);
       sent++;
-    } catch {}
+    } catch (e) {
+      console.error(JSON.stringify({ message: "admin notify failed", adminId: id, error: String(e) }));
+    }
+  }
+  if (sent === 0 && env.BOT_KV) {
+    const pending = await kvGetJson(env, "pending_notifications", []);
+    pending.push({ time: nowUzStr(), text: htmlText });
+    await kvPutJson(env, "pending_notifications", pending.slice(-100));
   }
   return sent;
 }
+
+async function recordAndNotifyApplication(env, { ism, telefon, kurs, turi, izoh, source, tgUser }) {
+  const vaqt = nowUzStr();
+  const apps = await kvGetJson(env, "applications", []);
+  const id = (apps.length ? (apps[apps.length - 1].id || apps.length) : 0) + 1;
+  const uid = tgUser?.id || null;
+  const uname = tgUser?.username || "";
+
+  const entry = { id, vaqt, manba: source, ism, telefon, kurs, turi, izoh: izoh || "", tg_id: uid, tg_username: uname };
+  apps.push(entry);
+  await kvPutJson(env, "applications", apps.slice(-200));
+
+  let userLine = "";
+  let replyHint = "";
+  if (uid) {
+    const unameStr = uname ? ` (@${esc(uname)})` : "";
+    userLine = `\n💬 <b>Telegram:</b> <a href="tg://user?id=${uid}">${esc(ism)}</a>${unameStr} [<code>#UID${uid}</code>]`;
+    replyHint = "\n\n<i>↩️ Javob yozish uchun ushbu xabarga Reply qiling.</i>";
+  }
+
+  const adminHtml =
+    `🔔 <b>YANGI ARIZA #${id}</b> (${esc(source)})\n` +
+    `━━━━━━━━━━━━━━━━━━\n` +
+    `👤 <b>Ism:</b> ${esc(ism)}\n` +
+    `📞 <b>Telefon:</b> ${esc(telefon)}\n` +
+    `📚 <b>Kurs:</b> ${esc(kurs)}\n` +
+    `🎯 <b>Yozilish turi:</b> ${esc(turi)}\n` +
+    `📝 <b>Izoh:</b> ${izoh ? esc(izoh) : "—"}` +
+    `${userLine}\n` +
+    `🕒 <b>Vaqt:</b> ${vaqt}` +
+    `${replyHint}`;
+
+  await notifyAdmins(env, adminHtml);
+  return entry;
+}
+
+// ─────────────────────── MATN VA INTERAKTIV MENYU SHABLONLARI ───────────────────────
 
 function coursesInlineKb() {
   return {
@@ -256,7 +354,11 @@ function coursesOverviewText() {
   const list = COURSES.map(
     c => `${c.emoji} <b>${esc(c.name)}</b> — <code>${fmtSom(c.price)} / oy</code>\n   <i>${esc(c.desc)}</i>`
   ).join("\n\n");
-  return `📚 <b>${CENTER_NAME} — O‘quv kurslari</b>\n\n${list}\n\n👇 Batafsil ko‘rish yoki yozilish uchun kursni tanlang:`;
+  return (
+    `📚 <b>${CENTER_NAME} — O‘quv kurslari</b>\n\n` +
+    `Markazimizda har bir dars nazariya va amaliyot uyg‘unligida olib boriladi:\n\n${list}\n\n` +
+    `👇 Batafsil ma’lumot olish yoki yozilish uchun kursni tanlang:`
+  );
 }
 
 function courseDetailView(idx) {
@@ -265,7 +367,9 @@ function courseDetailView(idx) {
   const text =
     `${c.emoji} <b>${esc(c.name)} kursi</b>\n━━━━━━━━━━━━━━━━━━\n${esc(c.desc)}\n\n` +
     `📌 <b>Kursda nimalar o‘rgatiladi:</b>\n${bullets}\n\n` +
-    `💳 <b>Oylik to‘lov:</b> <code>${fmtSom(c.price)}</code>\n📍 <b>Manzil:</b> ${esc(ADDRESS)}`;
+    `💳 <b>Oylik to‘lov:</b> <code>${fmtSom(c.price)}</code>\n` +
+    `🎯 <b>Sinov darsi:</b> Mavjud (oldindan yozilish orqali)\n` +
+    `📍 <b>Manzil:</b> ${esc(ADDRESS)}`;
   const kb = {
     inline_keyboard: [
       [{ text: `🚀 «${c.name}» kursiga yozilish`, callback_data: `reg_c:${idx}` }],
@@ -282,10 +386,11 @@ function calculatorView(cIdx = 0, months = 3) {
   const c = COURSES[cIdx];
   const text =
     `🧮 <b>To‘lov kalkulyatori</b>\n━━━━━━━━━━━━━━━━━━\n` +
-    `📚 <b>Kurs:</b> ${c.emoji} ${esc(c.name)}\n` +
-    `🗓 <b>Muddat:</b> <b>${months} oy</b>\n` +
-    `💵 <b>Oylik:</b> <code>${fmtSom(c.price)}</code>\n━━━━━━━━━━━━━━━━━━\n` +
-    `💰 <b>Jami (${months} oy):</b> <code>${fmtSom(c.price * months)}</code>`;
+    `📚 <b>Tanlangan kurs:</b> ${c.emoji} ${esc(c.name)}\n` +
+    `🗓 <b>O‘qish muddati:</b> <b>${months} oy</b>\n` +
+    `💵 <b>Oylik to‘lov:</b> <code>${fmtSom(c.price)}</code>\n━━━━━━━━━━━━━━━━━━\n` +
+    `💰 <b>Taxminiy jami (${months} oy):</b> <code>${fmtSom(c.price * months)}</code>\n\n` +
+    `<i>👇 Quyidan boshqa kurs yoki o‘qish muddatini tanlang:</i>`;
   const mChoices = [1, 2, 3, 6, 9, 12].map(m => ({
     text: m === months ? `✅ ${m} oy` : `${m} oy`,
     callback_data: `calc_c:${cIdx}:${m}`
@@ -308,7 +413,8 @@ function pricesView(siteUrl) {
   return {
     text:
       `💳 <b>${CENTER_NAME} — Oylik kurs narxlari</b>\n━━━━━━━━━━━━━━━━━━\n${rows}\n\n` +
-      `✨ Boshlashdan oldin <b>sinov darsiga</b> yozilishingiz mumkin!`,
+      `✨ Dars sifatini ko‘rish uchun <b>sinov darsiga</b> yozilishingiz mumkin!\n` +
+      `🧮 Bir necha oylik jami to‘lovni hisoblash uchun kalkulyatordan foydalaning.`,
     kb: {
       inline_keyboard: [
         [{ text: "🧮 To‘lov kalkulyatori", callback_data: "calc_c:0:3" }],
@@ -322,9 +428,13 @@ function pricesView(siteUrl) {
 function contactView(siteUrl) {
   return {
     text:
-      `📞 <b>${CENTER_NAME} — Aloqa</b>\n━━━━━━━━━━━━━━━━━━\n` +
-      `☎️ <b>Telefon 1:</b> ${PHONE_1}\n☎️ <b>Telefon 2:</b> ${PHONE_2}\n` +
-      `📍 <b>Manzil:</b> ${esc(ADDRESS)}\n🌐 <b>Sayt:</b> ${esc(siteUrl)}\n📢 <b>Kanal:</b> @mehnatkash_group`,
+      `📞 <b>${CENTER_NAME} — Aloqa ma’lumotlari</b>\n━━━━━━━━━━━━━━━━━━\n` +
+      `☎️ <b>Telefon 1:</b> ${PHONE_1}\n` +
+      `☎️ <b>Telefon 2:</b> ${PHONE_2}\n` +
+      `📍 <b>Manzil:</b> ${esc(ADDRESS)}\n` +
+      `🌐 <b>Veb-sayt:</b> ${esc(siteUrl)}\n` +
+      `📢 <b>Telegram kanal:</b> @mehnatkash_group\n\n` +
+      `Savolingiz bo‘lsa, <b>«✉️ Savol yozish»</b> tugmasini bosib yozib qoldirishingiz mumkin!`,
     kb: {
       inline_keyboard: [
         [{ text: "🌐 Rasmiy saytni ochish", url: siteUrl }],
@@ -336,9 +446,170 @@ function contactView(siteUrl) {
   };
 }
 
+function aboutView(siteUrl) {
+  return {
+    text:
+      `ℹ️ <b>${CENTER_NAME} haqida</b>\n━━━━━━━━━━━━━━━━━━\n` +
+      `🔧 <b>MEHNATKAŞ | Smart Technologies</b> — 2020-yildan buyon yoshlar va o‘quvchilarga ` +
+      `zamonaviy kasb hamda fanlarni amaliy usulda o‘rgatib kelayotgan o‘quv markazi.\n\n` +
+      `🎯 <b>Shiorimiz:</b> <i>Bilim → Ko‘nikma → Natija</i>\n\n` +
+      `🌟 <b>Nima uchun Mehnatkash?</b>\n` +
+      `• Har bir darsda nazariya amaliyot bilan mustahkamlanadi\n` +
+      `• Tajribali va talabchan ustozlar jamoasi\n` +
+      `• Kompyuter va robototexnika xonalarida real qurilmalar bilan ishlash\n` +
+      `• «Mehnatkash» mualliflik o‘quv qo‘llanmasi\n` +
+      `• Boshlashdan oldin <b>sinov darsida</b> qatnashish imkoniyati\n\n` +
+      `📍 <b>Manzil:</b> ${esc(ADDRESS)}\n📞 <b>Aloqa:</b> ${PHONE_1} | ${PHONE_2}`,
+    kb: {
+      inline_keyboard: [
+        [{ text: "📚 Kurslarni ko‘rish", callback_data: "courses_all" }, { text: "🚀 Sinov darsiga yozilish", callback_data: "reg_start" }],
+        [{ text: "🌐 Veb-saytimiz", url: siteUrl }]
+      ]
+    }
+  };
+}
+
+function helpText(isAdmin) {
+  let t =
+    `❓ <b>Botdan foydalanish bo‘yicha yordam</b>\n━━━━━━━━━━━━━━━━━━\n` +
+    `/start — Asosiy menyuni ochish\n` +
+    `/kurslar — Barcha kurslar va batafsil tavsiflar\n` +
+    `/narxlar — Oylik to‘lov narxlari\n` +
+    `/kalkulyator — Oylar bo‘yicha to‘lov kalkulyatori\n` +
+    `/yozilish — Kursga yoki sinov darsiga yozilish\n` +
+    `/savol — Markaz ma’muriyatiga savol yo‘llash\n` +
+    `/manzil — Markaz manzili va Google Xarita\n` +
+    `/aloqa — Telefon raqamlar va ijtimoiy tarmoqlar\n` +
+    `/haqida — O‘quv markazi haqida ma’lumot\n` +
+    `/id — Telegram Chat ID raqamingizni ko‘rish\n` +
+    `/bekor — Joriy amal yoki formani bekor qilish`;
+  if (isAdmin) {
+    t +=
+      `\n\n👑 <b>Administrator buyruqlari:</b>\n` +
+      `/stat — Arizalar va savollar statistikasi\n` +
+      `/arizalar — Oxirgi 10 ta ariza ro‘yxati\n` +
+      `/admin_off — Shu chatda admin bildirishnomalarini o‘chirish\n` +
+      `<i>💡 Foydalanuvchi arizasi yoki savoliga javob berish uchun o‘sha xabarga Reply qilib matn yozing.</i>`;
+  }
+  return t;
+}
+
+// ─────────────────────── RO'YXATDAN O'TISH VA ADMIN FUNKSIYALARI ───────────────────────
+
+async function startRegFlow(env, chatId, courseIdx = null) {
+  if (courseIdx !== null && courseIdx >= 0 && courseIdx < COURSES.length) {
+    await setSession(env, chatId, { mode: "reg_type", kurs: COURSES[courseIdx].name });
+    return sendMsg(
+      env,
+      chatId,
+      `🚀 <b>Kursga yozilish</b>\n\n📚 Tanlangan kurs: <b>${esc(COURSES[courseIdx].name)}</b>\n👇 Yozilish turini tanlang:`,
+      {
+        inline_keyboard: [
+          [{ text: "🎯 Sinov darsi", callback_data: `reg_t:${courseIdx}:0` }],
+          [{ text: "📘 Doimiy o‘qish", callback_data: `reg_t:${courseIdx}:1` }],
+          [{ text: "⬅️ Kursni o‘zgartirish", callback_data: "reg_start" }]
+        ]
+      }
+    );
+  }
+  await setSession(env, chatId, { mode: "reg_course" });
+  return sendMsg(env, chatId, "🚀 <b>Kursga yozilish (1/4-qadam)</b>\n\n👇 O‘zingizga mos o‘quv yo‘nalishini tanlang:", {
+    inline_keyboard: [
+      [
+        { text: `${COURSES[0].emoji} ${COURSES[0].name}`, callback_data: "reg_c:0" },
+        { text: `${COURSES[1].emoji} ${COURSES[1].name}`, callback_data: "reg_c:1" }
+      ],
+      [{ text: `${COURSES[2].emoji} ${COURSES[2].name}`, callback_data: "reg_c:2" }],
+      [
+        { text: `${COURSES[3].emoji} ${COURSES[3].name}`, callback_data: "reg_c:3" },
+        { text: `${COURSES[4].emoji} ${COURSES[4].name}`, callback_data: "reg_c:4" }
+      ]
+    ]
+  });
+}
+
+async function promptNameStep(env, chatId, tgUser) {
+  const suggested = `${tgUser.first_name || ""} ${tgUser.last_name || ""}`.trim();
+  const rows = [];
+  if (suggested.length >= 2 && /\p{L}/u.test(suggested)) {
+    rows.push([{ text: suggested.slice(0, 40) }]);
+  }
+  rows.push([{ text: "❌ Bekor qilish" }]);
+  return sendMsg(
+    env,
+    chatId,
+    "👤 <b>Ismingizni kiriting (2/4-qadam)</b>\n\nIsm va familiyangizni yozib yuboring (yoki pastdagi tayyor tugmani bosing):",
+    { keyboard: rows, resize_keyboard: true, one_time_keyboard: true }
+  );
+}
+
+async function promptPhoneStep(env, chatId) {
+  return sendMsg(
+    env,
+    chatId,
+    "📞 <b>Telefon raqamingiz (3/4-qadam)</b>\n\nPastdagi <b>«📱 Telefon raqamni yuborish»</b> tugmasini bosing yoki raqamingizni <code>+998 90 123 45 67</code> ko‘rinishida yozing:",
+    {
+      keyboard: [[{ text: "📱 Telefon raqamni yuborish", request_contact: true }], [{ text: "❌ Bekor qilish" }]],
+      resize_keyboard: true,
+      one_time_keyboard: true
+    }
+  );
+}
+
+async function promptNoteStep(env, chatId) {
+  return sendMsg(
+    env,
+    chatId,
+    "📝 <b>Qo‘shimcha izoh (4/4-qadam)</b>\n\nQulay dars vaqti yoki savolingiz bo‘lsa yozing, yoki <b>«⏭ Izohsiz yuborish»</b> tugmasini bosing:",
+    {
+      keyboard: [[{ text: "⏭ Izohsiz yuborish" }], [{ text: "❌ Bekor qilish" }]],
+      resize_keyboard: true,
+      one_time_keyboard: true
+    }
+  );
+}
+
+async function handleAdminClaim(env, chatId, tgUser, secretAttempt) {
+  const ok = await verifySecret(secretAttempt, env.ADMIN_SECRET);
+  if (!ok) {
+    return sendMsg(
+      env,
+      chatId,
+      `❌ <b>Maxfiy kod noto‘g‘ri.</b>\nSizning Chat ID raqamingiz: <code>${chatId}</code>`,
+      MAIN_KEYBOARD
+    );
+  }
+  const admins = await kvGetJson(env, "admins", []);
+  if (!admins.map(String).includes(String(chatId))) {
+    admins.push(String(chatId));
+    await kvPutJson(env, "admins", admins);
+  }
+  const pending = await kvGetJson(env, "pending_notifications", []);
+  if (pending.length) {
+    await kvPutJson(env, "pending_notifications", []);
+  }
+  await sendMsg(
+    env,
+    chatId,
+    `👑 <b>Tabriklaymiz, ${esc(tgUser.first_name || "Admin")}!</b>\n\n` +
+      `Ushbu chat (<code>${chatId}</code>) 24/7 bulutli tizimda administrator sifatida ulandi.\n` +
+      `Endi saytdan va botdan kelgan barcha yangi arizalar hamda savollar shu yerga keladi!\n\n` +
+      `📊 Statistika: /stat\n📋 Oxirgi arizalar: /arizalar`,
+    MAIN_KEYBOARD
+  );
+  for (const item of pending) {
+    try {
+      await sendMsg(env, chatId, `📥 <i>Navbatda saqlangan xabar:</i>\n\n${item.text}`);
+    } catch {}
+  }
+}
+
+// ─────────────────────── CALLBACK VA MESSAGE HANDLERS ───────────────────────
+
 async function handleCallback(cb, env) {
   const chatId = cb.message?.chat?.id;
   const msgId = cb.message?.message_id;
+  const tgUser = cb.from || {};
   const data = cb.data || "";
   try { await telegram(env, "answerCallbackQuery", { callback_query_id: cb.id }); } catch {}
   if (!chatId) return;
@@ -365,52 +636,31 @@ async function handleCallback(cb, env) {
     const { text, kb } = calculatorView(Number(c), Number(m));
     return editOrSend(text, kb);
   }
-  if (data === "reg_start") {
-    return sendMsg(env, chatId, "🚀 <b>Kursga yozilish</b>\n\n👇 Yo‘nalishni tanlang:", {
-      inline_keyboard: [
-        [
-          { text: `${COURSES[0].emoji} ${COURSES[0].name}`, callback_data: "reg_c:0" },
-          { text: `${COURSES[1].emoji} ${COURSES[1].name}`, callback_data: "reg_c:1" }
-        ],
-        [{ text: `${COURSES[2].emoji} ${COURSES[2].name}`, callback_data: "reg_c:2" }],
-        [
-          { text: `${COURSES[3].emoji} ${COURSES[3].name}`, callback_data: "reg_c:3" },
-          { text: `${COURSES[4].emoji} ${COURSES[4].name}`, callback_data: "reg_c:4" }
-        ]
-      ]
-    });
-  }
-  if (data.startsWith("reg_c:")) {
-    const idx = Number(data.split(":")[1]);
-    const c = COURSES[idx] || COURSES[0];
-    return editOrSend(`🚀 Tanlangan kurs: <b>${esc(c.name)}</b>\n👇 Yozilish turini tanlang:`, {
-      inline_keyboard: [
-        [{ text: "🎯 Sinov darsi", callback_data: `reg_t:${idx}:0` }],
-        [{ text: "📘 Doimiy o‘qish", callback_data: `reg_t:${idx}:1` }]
-      ]
-    });
-  }
+  if (data === "reg_start") return startRegFlow(env, chatId);
+  if (data.startsWith("reg_c:")) return startRegFlow(env, chatId, Number(data.split(":")[1]));
   if (data.startsWith("reg_t:")) {
     const [, cIdx, tIdx] = data.split(":");
     const kurs = (COURSES[Number(cIdx)] || COURSES[0]).name;
     const turi = REG_TYPES[Number(tIdx)] || REG_TYPES[0];
-    memSessions.set(chatId, { mode: "reg", kurs, turi });
-    return sendMsg(
-      env,
-      chatId,
-      `📝 <b>Ro‘yxatdan o‘tish</b> [${esc(kurs)} | ${esc(turi)}]\n\n` +
-        `Ismingiz va telefon raqamingizni bitta xabarda yozib yuboring.\n` +
-        `<i>Masalan: Azizbek Karimov, +998 90 123 45 67, kechki vaqt</i>`,
-      { force_reply: true, input_field_placeholder: "Ismingiz, +998 90 123 45 67" }
-    );
+    await setSession(env, chatId, { mode: "reg_name", kurs, turi });
+    if (msgId) {
+      try {
+        await telegram(env, "editMessageText", {
+          chat_id: chatId, message_id: msgId,
+          text: `✅ Kurs: <b>${esc(kurs)}</b>\n🎯 Turi: <b>${esc(turi)}</b>`,
+          parse_mode: "HTML"
+        });
+      } catch {}
+    }
+    return promptNameStep(env, chatId, tgUser);
   }
   if (data === "ask_question") {
-    memSessions.set(chatId, { mode: "savol" });
+    await setSession(env, chatId, { mode: "savol" });
     return sendMsg(
       env,
       chatId,
-      "✍️ <b>Savol yoki murojaatingizni yozib yuboring</b> [#SAVOL]:\n\nAdministratorlarimiz tez orada javob qaytarishadi.",
-      { force_reply: true, input_field_placeholder: "Savolingizni shu yerga yozing..." }
+      "✍️ <b>Savol yoki murojaatingizni yozing:</b>\n\nXabaringiz to‘g‘ridan-to‘g‘ri markaz administratorlariga yetkaziladi va sizga shu bot orqali javob qaytadi.",
+      CANCEL_KEYBOARD
     );
   }
 }
@@ -419,190 +669,314 @@ async function handleUpdate(update, env) {
   if (update.callback_query) return handleCallback(update.callback_query, env);
   const message = update.message;
   if (!message?.chat?.id) return;
+
   const chatId = message.chat.id;
   const siteUrl = env.SITE_URL || "https://azizbekce.github.io/mehnatkash/";
   const tgUser = message.from || {};
   const text = String(message.text || "").trim();
-  const isAdmin = adminIds(env).includes(String(chatId));
+  const contact = message.contact;
+  const admins = await getAllAdminIds(env);
+  const isAdmin = admins.includes(String(chatId));
 
-  // Admin Reply -> foydalanuvchiga javob qaytarish
-  const replyOrig = message.reply_to_message?.text || "";
+  // 1. Admin Reply -> foydalanuvchiga javob qaytarish
+  const replyOrig = message.reply_to_message?.text || message.reply_to_message?.caption || "";
   if (isAdmin && replyOrig && text && !text.startsWith("/")) {
     const m = replyOrig.match(/#UID(-?\d+)/);
     if (m) {
-      await sendMsg(
-        env,
-        m[1],
-        `💬 <b>${CENTER_NAME} administratoridan javob:</b>\n━━━━━━━━━━━━━━━━━━\n${esc(text)}`,
-        MAIN_KEYBOARD
-      );
-      await sendMsg(env, chatId, "✅ Javobingiz foydalanuvchiga yuborildi!");
+      try {
+        await sendMsg(
+          env,
+          m[1],
+          `💬 <b>${CENTER_NAME} administratoridan javob:</b>\n━━━━━━━━━━━━━━━━━━\n${esc(text)}\n\n<i>Qo‘shimcha savolingiz bo‘lsa, «✉️ Savol yozish» tugmasini bosing.</i>`,
+          MAIN_KEYBOARD
+        );
+        await sendMsg(env, chatId, "✅ Javobingiz foydalanuvchiga muvaffaqiyatli yuborildi!");
+      } catch {
+        await sendMsg(env, chatId, "⚠️ Foydalanuvchiga xabar yetkazib bo‘lmadi.");
+      }
       return;
     }
   }
 
-  if (text === "❌ Bekor qilish" || text === "/bekor") {
-    memSessions.delete(chatId);
-    return sendMsg(env, chatId, "✅ Amal bekor qilindi.", MAIN_KEYBOARD);
+  // 2. Bekor qilish
+  if (text === "❌ Bekor qilish" || text === "/bekor" || text === "/cancel" || text.toLowerCase().startsWith("/bekor@")) {
+    await setSession(env, chatId, null);
+    return sendMsg(env, chatId, "✅ Amal bekor qilindi. Asosiy menyudasiz:", MAIN_KEYBOARD);
   }
 
+  // 3. Slash komandalar
   if (text.startsWith("/")) {
-    memSessions.delete(chatId);
+    await setSession(env, chatId, null);
     const [rawCmd, ...rest] = text.split(/\s+/);
     const cmd = rawCmd.toLowerCase().split("@")[0];
     const arg = rest.join(" ").trim();
 
     if (cmd === "/start") {
       if (arg === "savol") {
-        memSessions.set(chatId, { mode: "savol" });
+        await setSession(env, chatId, { mode: "savol" });
         return sendMsg(
           env,
           chatId,
-          "✍️ <b>Savol yoki murojaatingizni yozib yuboring</b> [#SAVOL]:\n\nAdministratorlarimiz tez orada javob berishadi.",
-          { force_reply: true, input_field_placeholder: "Savolingizni yozing..." }
+          `👋 Assalomu alaykum, <b>${esc(tgUser.first_name || "do‘stim")}</b>!\n\n✍️ <b>${CENTER_NAME}</b> ga savolingiz yoki murojaatingizni shu yerga yozib yuboring. Administratorlarimiz tez orada javob berishadi!`,
+          CANCEL_KEYBOARD
         );
+      }
+      if (arg.startsWith("admin_")) {
+        return handleAdminClaim(env, chatId, tgUser, arg.slice(6));
       }
       if (arg.startsWith("r_")) {
         const reg = decodeWebRegPayload(arg);
         if (reg) {
-          const uid = tgUser.id || chatId;
-          const uname = tgUser.username ? ` (@${esc(tgUser.username)})` : "";
-          await notifyAdmins(
-            env,
-            `🔔 <b>YANGI ARIZA (Veb-saytdan)</b>\n━━━━━━━━━━━━━━━━━━\n` +
-              `👤 <b>Ism:</b> ${esc(reg.ism)}\n📞 <b>Telefon:</b> ${esc(reg.telefon)}\n` +
-              `📚 <b>Kurs:</b> ${esc(reg.kurs)}\n🎯 <b>Turi:</b> ${esc(reg.turi)}\n` +
-              `📝 <b>Izoh:</b> ${esc(reg.izoh || "—")}\n` +
-              `💬 <b>Telegram:</b> <a href="tg://user?id=${uid}">${esc(reg.ism)}</a>${uname} [<code>#UID${uid}</code>]`
-          );
+          const entry = await recordAndNotifyApplication(env, {
+            ism: reg.ism, telefon: reg.telefon, kurs: reg.kurs, turi: reg.turi, izoh: reg.izoh,
+            source: "Veb-sayt (Telegram tasdiq)", tgUser
+          });
           return sendMsg(
             env,
             chatId,
-            `✅ <b>Arizangiz qabul qilindi!</b>\n━━━━━━━━━━━━━━━━━━\n` +
+            `✅ <b>Arizangiz qabul qilindi! (#${entry.id})</b>\n━━━━━━━━━━━━━━━━━━\n` +
               `👤 <b>Ism:</b> ${esc(reg.ism)}\n📞 <b>Telefon:</b> ${esc(reg.telefon)}\n` +
-              `📚 <b>Kurs:</b> ${esc(reg.kurs)} (${esc(reg.turi)})\n\nTez orada siz bilan bog‘lanamiz!`,
+              `📚 <b>Kurs:</b> ${esc(reg.kurs)}\n🎯 <b>Turi:</b> ${esc(reg.turi)}\n` +
+              `📝 <b>Izoh:</b> ${reg.izoh ? esc(reg.izoh) : "—"}\n\n` +
+              `🎉 Tez orada administratorlarimiz siz bilan bog‘lanishadi!\n📞 Shoshilinch aloqa: ${PHONE_1}`,
             MAIN_KEYBOARD
           );
         }
       }
+      if (arg.startsWith("kurs_") && /^\d+$/.test(arg.slice(5))) {
+        return startRegFlow(env, chatId, Number(arg.slice(5)));
+      }
       return sendMsg(
         env,
         chatId,
-        `👋 Assalomu alaykum, <b>${esc(tgUser.first_name || "do‘stim")}</b>!\n` +
-          `🎓 <b>${CENTER_NAME}</b> rasmiy botiga xush kelibsiz!\n\n👇 Kerakli bo‘limni tanlang:`,
+        `👋 Assalomu alaykum, <b>${esc(tgUser.first_name || "hurmatli foydalanuvchi")}</b>!\n` +
+          `🎓 <b>${CENTER_NAME}</b> rasmiy botiga xush kelibsiz!\n\n` +
+          `Bizda <b>IT, Robototexnika, Ingliz tili va Matematika</b> yo‘nalishlarida tajribali ustozlar bilan amaliy darslar olib boriladi.\n\n` +
+          `👇 Quyidagi menyudan kerakli bo‘limni tanlang:`,
         MAIN_KEYBOARD
       );
     }
+
+    if (cmd === "/help") return sendMsg(env, chatId, helpText(isAdmin), MAIN_KEYBOARD);
     if (cmd === "/kurslar") return sendMsg(env, chatId, coursesOverviewText(), coursesInlineKb());
     if (cmd === "/narxlar") { const v = pricesView(siteUrl); return sendMsg(env, chatId, v.text, v.kb); }
     if (cmd === "/kalkulyator") { const v = calculatorView(0, 3); return sendMsg(env, chatId, v.text, v.kb); }
-    if (cmd === "/yozilish") return handleCallback({ id: "0", data: "reg_start", message: { chat: { id: chatId } } }, env);
-    if (cmd === "/savol") return handleCallback({ id: "0", data: "ask_question", message: { chat: { id: chatId } } }, env);
-    if (cmd === "/aloqa") { const v = contactView(siteUrl); return sendMsg(env, chatId, v.text, v.kb); }
+    if (cmd === "/yozilish") return startRegFlow(env, chatId);
+    if (cmd === "/savol") {
+      await setSession(env, chatId, { mode: "savol" });
+      return sendMsg(env, chatId, "✍️ <b>Savol yoki izohingizni yozib yuboring:</b>\n\nAdministratorlarimiz xabaringizni ko‘rib chiqib, shu bot orqali javob qaytarishadi.", CANCEL_KEYBOARD);
+    }
     if (cmd === "/manzil") {
-      await sendMsg(env, chatId, `📍 <b>Manzilimiz:</b>\n🏛 <b>${esc(ADDRESS)}</b>\n📞 ${PHONE_1}`, {
+      await sendMsg(env, chatId, `📍 <b>${CENTER_NAME} manzili:</b>\n\n🏛 <b>${esc(ADDRESS)}</b>\n📞 Mo‘ljal bo‘yicha aloqa: ${PHONE_1}`, {
         inline_keyboard: [[{ text: "🗺 Google Xaritada ochish", url: MAP_URL }]]
       });
       try { await telegram(env, "sendLocation", { chat_id: chatId, latitude: LATITUDE, longitude: LONGITUDE }); } catch {}
       return;
     }
-    if (cmd === "/haqida") {
+    if (cmd === "/aloqa") { const v = contactView(siteUrl); return sendMsg(env, chatId, v.text, v.kb); }
+    if (cmd === "/haqida") { const v = aboutView(siteUrl); return sendMsg(env, chatId, v.text, v.kb); }
+    if (cmd === "/id") {
       return sendMsg(
         env,
         chatId,
-        `ℹ️ <b>${CENTER_NAME}</b> — 2020-yildan buyon IT, Robototexnika, Ingliz tili va Matematika fanlaridan amaliy darslar berib kelayotgan o‘quv markazi.\n\n📍 ${esc(ADDRESS)}\n📞 ${PHONE_1} | ${PHONE_2}`,
+        `🆔 <b>Chat ID:</b> <code>${chatId}</code>\n👤 <b>User ID:</b> <code>${tgUser.id || chatId}</code>` +
+          (isAdmin ? "\n👑 <b>Status:</b> Administrator" : ""),
         MAIN_KEYBOARD
       );
     }
-    if (cmd === "/id") return sendMsg(env, chatId, `🆔 Chat ID: <code>${chatId}</code>`, MAIN_KEYBOARD);
-    if (cmd === "/help") {
+    if (cmd === "/admin") {
+      if (!arg) {
+        return sendMsg(
+          env,
+          chatId,
+          isAdmin
+            ? `👑 Siz allaqachon administrator sifatida ulangansiz (Chat ID: <code>${chatId}</code>).\n📊 Statistika: /stat | 📋 Arizalar: /arizalar`
+            : "🔐 Administrator bo‘lib ulanish uchun:\n<code>/admin MAXFIY_KOD</code> buyrug‘ini yuboring.",
+          MAIN_KEYBOARD
+        );
+      }
+      return handleAdminClaim(env, chatId, tgUser, arg);
+    }
+    if (cmd === "/admin_off" && isAdmin) {
+      const saved = await kvGetJson(env, "admins", []);
+      await kvPutJson(env, "admins", saved.filter(x => String(x) !== String(chatId)));
+      return sendMsg(env, chatId, "🔕 Ushbu chat uchun admin bildirishnomalari o‘chirildi.", MAIN_KEYBOARD);
+    }
+    if (cmd === "/stat" && isAdmin) {
+      const apps = await kvGetJson(env, "applications", []);
+      const qs = await kvGetJson(env, "questions", []);
+      const byCourse = {};
+      let webCnt = 0;
+      for (const a of apps) {
+        byCourse[a.kurs] = (byCourse[a.kurs] || 0) + 1;
+        if (String(a.manba || "").toLowerCase().includes("sayt")) webCnt++;
+      }
+      const courseLines = Object.entries(byCourse).map(([k, v]) => `  • ${esc(k)}: <b>${v} ta</b>`).join("\n") || "  • Hozircha yo‘q";
       return sendMsg(
         env,
         chatId,
-        "❓ <b>Buyruqlar:</b>\n/start — Bosh menyu\n/kurslar — Kurslar\n/narxlar — Narxlar\n/kalkulyator — To‘lov kalkulyatori\n/yozilish — Kursga yozilish\n/savol — Savol yozish\n/manzil — Manzil va xarita\n/aloqa — Aloqa\n/haqida — Markaz haqida\n/id — Chat ID",
+        `📊 <b>Bot va Sayt statistikasi (24/7 Cloud)</b>\n━━━━━━━━━━━━━━━━━━\n` +
+          `📝 <b>Jami arizalar:</b> ${apps.length} ta (Saytdan: ${webCnt}, Botdan: ${apps.length - webCnt})\n` +
+          `✉️ <b>Jami savollar:</b> ${qs.length} ta\n` +
+          `👑 <b>Ulangan admin chatlar:</b> ${admins.length} ta\n\n` +
+          `📚 <b>Kurslar kesimida:</b>\n${courseLines}`,
+        MAIN_KEYBOARD
+      );
+    }
+    if (cmd === "/arizalar" && isAdmin) {
+      const apps = await kvGetJson(env, "applications", []);
+      const recent = apps.slice(-10).reverse();
+      if (!recent.length) return sendMsg(env, chatId, "📋 Hozircha arizalar kelib tushmagan.", MAIN_KEYBOARD);
+      const blocks = recent.map(
+        a =>
+          `<b>#${a.id}</b> | ${esc(a.vaqt)} (${esc(a.manba)})\n` +
+          `👤 ${esc(a.ism)} — <code>${esc(a.telefon)}</code>\n` +
+          `📚 ${esc(a.kurs)} (${esc(a.turi)})` +
+          (a.izoh ? `\n📝 <i>${esc(a.izoh)}</i>` : "")
+      );
+      return sendMsg(env, chatId, `📋 <b>Oxirgi kelib tushgan arizalar:</b>\n\n${blocks.join("\n\n")}`, MAIN_KEYBOARD);
+    }
+  }
+
+  // 4. Faol KV sessiya bosqichlari
+  const sess = await getSession(env, chatId);
+  if (sess) {
+    if (sess.mode === "savol") {
+      if (text.length < 2) return sendMsg(env, chatId, "✍️ Iltimos, savolingizni matn ko‘rinishida yozib yuboring:");
+      await setSession(env, chatId, null);
+      const vaqt = nowUzStr();
+      const uid = tgUser.id || chatId;
+      const fullName = `${tgUser.first_name || ""} ${tgUser.last_name || ""}`.trim() || "Foydalanuvchi";
+      const uname = tgUser.username ? ` (@${esc(tgUser.username)})` : "";
+      const qs = await kvGetJson(env, "questions", []);
+      const qNo = qs.length + 1;
+      qs.push({ id: qNo, vaqt, uid, ism: fullName, savol: text });
+      await kvPutJson(env, "questions", qs.slice(-200));
+
+      await notifyAdmins(
+        env,
+        `✉️ <b>YANGI SAVOL #${qNo}</b>\n━━━━━━━━━━━━━━━━━━\n` +
+          `👤 <b>Kimdan:</b> <a href="tg://user?id=${uid}">${esc(fullName)}</a>${uname} [<code>#UID${uid}</code>]\n` +
+          `🕒 <b>Vaqt:</b> ${vaqt}\n\n💬 <b>Xabar:</b>\n${esc(text)}\n\n` +
+          `<i>↩️ Javob qaytarish uchun ushbu xabarga Reply qilib yozing.</i>`
+      );
+      return sendMsg(env, chatId, "✅ <b>Savolingiz qabul qilindi va administratorlarga yuborildi!</b>\nTez orada sizga shu bot orqali javob beramiz.", MAIN_KEYBOARD);
+    }
+
+    if (sess.mode === "reg_name") {
+      const cleanName = text.replace(/\s+/g, " ").trim();
+      if (cleanName.length < 2 || cleanName.length > 60)
+        return sendMsg(env, chatId, "⚠️ Iltimos, ismingizni to‘liq kiriting (kamida 2 ta harf):");
+      await setSession(env, chatId, { ...sess, mode: "reg_phone", ism: cleanName });
+      return promptPhoneStep(env, chatId);
+    }
+
+    if (sess.mode === "reg_phone") {
+      const rawPhone = contact?.phone_number || text;
+      const formatted = cleanPhone(rawPhone);
+      if (!formatted) {
+        return sendMsg(
+          env,
+          chatId,
+          "⚠️ Telefon raqam noto‘g‘ri kiritildi.\nPastdagi <b>«📱 Telefon raqamni yuborish»</b> tugmasini bosing yoki <code>+998 90 123 45 67</code> shaklida yozing:"
+        );
+      }
+      await setSession(env, chatId, { ...sess, mode: "reg_note", telefon: formatted });
+      return promptNoteStep(env, chatId);
+    }
+
+    if (sess.mode === "reg_note") {
+      const note = text === "⏭ Izohsiz yuborish" ? "" : text.slice(0, 400);
+      await setSession(env, chatId, null);
+      const entry = await recordAndNotifyApplication(env, {
+        ism: sess.ism, telefon: sess.telefon, kurs: sess.kurs, turi: sess.turi, izoh: note,
+        source: "Telegram bot", tgUser
+      });
+      return sendMsg(
+        env,
+        chatId,
+        `✅ <b>Arizangiz muvaffaqiyatli qabul qilindi! (#${entry.id})</b>\n━━━━━━━━━━━━━━━━━━\n` +
+          `👤 <b>Ism:</b> ${esc(sess.ism)}\n📞 <b>Telefon:</b> ${esc(sess.telefon)}\n` +
+          `📚 <b>Kurs:</b> ${esc(sess.kurs)}\n🎯 <b>Turi:</b> ${esc(sess.turi)}\n` +
+          `📝 <b>Izoh:</b> ${note ? esc(note) : "—"}\n\n` +
+          `🎉 Tez orada markazimiz ma’muriyati siz bilan bog‘lanadi!\n📞 Savollar uchun: ${PHONE_1}`,
         MAIN_KEYBOARD
       );
     }
   }
 
-  // Stateless ForceReply yoki session tekshiruvi
-  const sess = memSessions.get(chatId);
-  const regMatch = replyOrig.match(/Ro‘yxatdan o‘tish \[(.+?) \| (.+?)\]/);
-  if ((sess && sess.mode === "reg") || regMatch) {
-    const kurs = sess?.kurs || regMatch[1];
-    const turi = sess?.turi || regMatch[2];
-    const phone = cleanPhone(text);
-    if (!phone) {
-      return sendMsg(
-        env,
-        chatId,
-        `⚠️ Iltimos, ismingiz va 9 xonali telefon raqamingizni to‘g‘ri yozing.\nRo‘yxatdan o‘tish [${esc(kurs)} | ${esc(turi)}]`,
-        { force_reply: true, input_field_placeholder: "Ismingiz, +998 90 123 45 67" }
-      );
-    }
-    memSessions.delete(chatId);
-    const parts = text.split(",").map(s => s.trim()).filter(Boolean);
-    const ism = (parts[0] && !cleanPhone(parts[0]) ? parts[0] : `${tgUser.first_name || "O‘quvchi"}`).slice(0, 60);
-    const izoh = parts.slice(1).filter(p => !cleanPhone(p)).join(", ").slice(0, 300);
-    const uid = tgUser.id || chatId;
-    const uname = tgUser.username ? ` (@${esc(tgUser.username)})` : "";
-    await notifyAdmins(
-      env,
-      `🔔 <b>YANGI ARIZA (Telegram botdan)</b>\n━━━━━━━━━━━━━━━━━━\n` +
-        `👤 <b>Ism:</b> ${esc(ism)}\n📞 <b>Telefon:</b> ${esc(phone)}\n` +
-        `📚 <b>Kurs:</b> ${esc(kurs)}\n🎯 <b>Turi:</b> ${esc(turi)}\n📝 <b>Izoh:</b> ${esc(izoh || "—")}\n` +
-        `💬 <b>Telegram:</b> <a href="tg://user?id=${uid}">${esc(ism)}</a>${uname} [<code>#UID${uid}</code>]`
-    );
-    return sendMsg(
-      env,
-      chatId,
-      `✅ <b>Arizangiz qabul qilindi!</b>\n👤 ${esc(ism)} | 📞 ${esc(phone)}\n📚 ${esc(kurs)} (${esc(turi)})\n\nTez orada siz bilan bog‘lanamiz!`,
-      MAIN_KEYBOARD
-    );
-  }
-
-  if ((sess && sess.mode === "savol") || replyOrig.includes("[#SAVOL]")) {
-    memSessions.delete(chatId);
-    const uid = tgUser.id || chatId;
-    const fullName = `${tgUser.first_name || ""} ${tgUser.last_name || ""}`.trim() || "Foydalanuvchi";
-    const uname = tgUser.username ? ` (@${esc(tgUser.username)})` : "";
-    await notifyAdmins(
-      env,
-      `✉️ <b>YANGI SAVOL</b>\n━━━━━━━━━━━━━━━━━━\n` +
-        `👤 <b>Kimdan:</b> <a href="tg://user?id=${uid}">${esc(fullName)}</a>${uname} [<code>#UID${uid}</code>]\n\n` +
-        `💬 <b>Xabar:</b>\n${esc(text)}\n\n<i>↩️ Javob berish uchun ushbu xabarga Reply qiling.</i>`
-    );
-    return sendMsg(env, chatId, "✅ Savolingiz administratorlarga yuborildi! Tez orada javob beramiz.", MAIN_KEYBOARD);
-  }
-
-  // Menyu tugmalari
+  // 5. Pastki menyu tugmalari va erkin matnli murojaatlar
   if (text === "📚 Kurslar") return sendMsg(env, chatId, coursesOverviewText(), coursesInlineKb());
   if (text === "💳 Narxlar") { const v = pricesView(siteUrl); return sendMsg(env, chatId, v.text, v.kb); }
   if (text === "🧮 Kalkulyator") { const v = calculatorView(0, 3); return sendMsg(env, chatId, v.text, v.kb); }
-  if (text === "🚀 Kursga yozilish") return handleCallback({ id: "0", data: "reg_start", message: { chat: { id: chatId } } }, env);
+  if (text === "🚀 Kursga yozilish") return startRegFlow(env, chatId);
   if (text === "📍 Manzil") {
-    await sendMsg(env, chatId, `📍 <b>Manzilimiz:</b>\n🏛 <b>${esc(ADDRESS)}</b>\n📞 ${PHONE_1} | ${PHONE_2}`, {
+    await sendMsg(env, chatId, `📍 <b>${CENTER_NAME} manzili:</b>\n\n🏛 <b>${esc(ADDRESS)}</b>\n📞 Telefon: ${PHONE_1} | ${PHONE_2}`, {
       inline_keyboard: [[{ text: "🗺 Google Xaritada ochish", url: MAP_URL }]]
     });
     try { await telegram(env, "sendLocation", { chat_id: chatId, latitude: LATITUDE, longitude: LONGITUDE }); } catch {}
     return;
   }
   if (text === "📞 Aloqa") { const v = contactView(siteUrl); return sendMsg(env, chatId, v.text, v.kb); }
-  if (text === "✉️ Savol yozish") return handleCallback({ id: "0", data: "ask_question", message: { chat: { id: chatId } } }, env);
-  if (text === "ℹ️ Markaz haqida") {
+  if (text === "✉️ Savol yozish") {
+    await setSession(env, chatId, { mode: "savol" });
+    return sendMsg(env, chatId, "✍️ <b>Savol yoki murojaatingizni yozib yuboring:</b>\n\nXabaringiz markaz administratorlariga yuboriladi.", CANCEL_KEYBOARD);
+  }
+  if (text === "ℹ️ Markaz haqida") { const v = aboutView(siteUrl); return sendMsg(env, chatId, v.text, v.kb); }
+
+  const low = text.toLowerCase();
+  if (["salom", "assalom", "qalay"].some(w => low.includes(w))) {
     return sendMsg(
       env,
       chatId,
-      `ℹ️ <b>${CENTER_NAME}</b> — IT, Robototexnika, Ingliz tili va Matematika kurslari. Har bir darsda nazariya amaliyot bilan mustahkamlanadi!\n\n📍 ${esc(ADDRESS)}\n📞 ${PHONE_1} | ${PHONE_2}`,
+      `👋 Va alaykum assalom! <b>${CENTER_NAME}</b> botiga xush kelibsiz.\nPastdagi tugmalar orqali kurslar, narxlar bilan tanishing yoki kursga yoziling!`,
       MAIN_KEYBOARD
     );
   }
+  if (["narx", "qancha", "to'lov", "tolov", "pul"].some(w => low.includes(w))) {
+    const v = pricesView(siteUrl);
+    return sendMsg(env, chatId, v.text, v.kb);
+  }
+  if (["manzil", "qayerda", "lokatsiya", "xarita", "joylashgan"].some(w => low.includes(w))) {
+    return sendMsg(env, chatId, `📍 <b>Manzilimiz:</b> ${esc(ADDRESS)}`, {
+      inline_keyboard: [[{ text: "🗺 Google Xaritada ochish", url: MAP_URL }]]
+    });
+  }
+  if (["nomer", "raqam", "telefon", "aloqa"].some(w => low.includes(w))) {
+    const v = contactView(siteUrl);
+    return sendMsg(env, chatId, v.text, v.kb);
+  }
+  for (let idx = 0; idx < COURSES.length; idx++) {
+    const cName = COURSES[idx].name.toLowerCase();
+    if (
+      low.includes(cName) ||
+      (idx === 0 && low.includes("python")) ||
+      (idx === 2 && low.includes("robot")) ||
+      (idx === 3 && low.includes("ingliz")) ||
+      (idx === 4 && low.includes("matem"))
+    ) {
+      const { text: dText, kb: dKb } = courseDetailView(idx);
+      return sendMsg(env, chatId, dText, dKb);
+    }
+  }
 
-  return sendMsg(env, chatId, "👇 Kerakli bo‘limni menyudan tanlang:", MAIN_KEYBOARD);
+  return sendMsg(
+    env,
+    chatId,
+    "💡 Kerakli bo‘limni pastdagi menyudan tanlang yoki savolingizni administratorga yuborish uchun quyidagi tugmani bosing:",
+    {
+      inline_keyboard: [
+        [{ text: "✉️ Administratorga savol yozish", callback_data: "ask_question" }],
+        [{ text: "🚀 Kursga yozilish", callback_data: "reg_start" }]
+      ]
+    }
+  );
 }
 
+// ─────────────────────── WORKER ENTRYPOINT ───────────────────────
+
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const origin = corsOrigin(request, env);
 
@@ -618,46 +992,77 @@ export default {
       });
     }
 
+    if (url.pathname === "/health" && request.method === "GET") {
+      const admins = await getAllAdminIds(env);
+      const apps = await kvGetJson(env, "applications", []);
+      return json(
+        {
+          ok: true,
+          mode: "cloudflare-worker",
+          bot: `@${BOT_USERNAME}`,
+          kv_bound: Boolean(env.BOT_KV),
+          admins_connected: admins.length,
+          applications_total: apps.length
+        },
+        200,
+        origin
+      );
+    }
+
     if (url.pathname === "/register" && request.method === "POST") {
       try {
         const data = await request.json();
         if (data.hp) return json({ ok: true }, 200, origin);
-        const name = esc(data.ism);
-        const phone = cleanPhone(data.telefon);
-        const course = esc(data.kurs);
-        const type = esc(data.turi);
-        const note = esc(data.izoh).slice(0, 600);
-        if (name.length < 2 || name.length > 100 || !phone || !course || !type)
-          return json({ ok: false, error: "Ma’lumotlarni tekshirib qayta yuboring." }, 400, origin);
 
-        const msg =
-          `🔔 <b>YANGI ARIZA (Veb-saytdan)</b>\n━━━━━━━━━━━━━━━━━━\n` +
-          `👤 <b>Ism:</b> ${name}\n📞 <b>Telefon:</b> ${esc(phone)}\n` +
-          `📚 <b>Kurs:</b> ${course}\n🎯 <b>Yozilish turi:</b> ${type}\n` +
-          `📝 <b>Izoh:</b> ${note || "—"}`;
-        const sent = await notifyAdmins(env, msg);
-        if (!sent) return json({ ok: false, error: "Admin chat hali ulanmagan." }, 503, origin);
-        return json({ ok: true }, 200, origin);
-      } catch {
+        const ism = String(data.ism ?? "").replace(/\s+/g, " ").trim();
+        const telefon = cleanPhone(data.telefon);
+        const kurs = String(data.kurs ?? "").trim();
+        const turi = String(data.turi ?? "").trim();
+        const izoh = String(data.izoh ?? "").trim().slice(0, 500);
+
+        if (ism.length < 2 || ism.length > 100 || !telefon || !kurs || !turi) {
+          return json({ ok: false, error: "Ma’lumotlarni tekshirib qayta yuboring." }, 400, origin);
+        }
+
+        const entry = await recordAndNotifyApplication(env, {
+          ism, telefon, kurs, turi, izoh, source: "Veb-sayt", tgUser: null
+        });
+        console.log(JSON.stringify({ message: "website_registration_received", id: entry.id, course: kurs, type: turi }));
+        return json({ ok: true, id: entry.id }, 200, origin);
+      } catch (err) {
+        console.error(JSON.stringify({ message: "register_error", error: err instanceof Error ? err.message : String(err) }));
         return json({ ok: false, error: "Arizani yuborib bo‘lmadi. Keyinroq urinib ko‘ring." }, 500, origin);
       }
     }
 
     if (url.pathname === "/telegram" && request.method === "POST") {
-      if (env.WEBHOOK_SECRET && request.headers.get("X-Telegram-Bot-Api-Secret-Token") !== env.WEBHOOK_SECRET)
-        return new Response("Forbidden", { status: 403 });
+      if (env.WEBHOOK_SECRET) {
+        const headerToken = request.headers.get("X-Telegram-Bot-Api-Secret-Token") || "";
+        const valid = await verifySecret(headerToken, env.WEBHOOK_SECRET);
+        if (!valid) return new Response("Forbidden", { status: 403 });
+      }
       try {
-        await handleUpdate(await request.json(), env);
-        return new Response("ok");
-      } catch {
-        return new Response("Temporary error", { status: 500 });
+        const update = await request.json();
+        ctx.waitUntil(
+          handleUpdate(update, env).catch(err => {
+            console.error(JSON.stringify({ message: "telegram_update_error", error: err instanceof Error ? err.message : String(err) }));
+          })
+        );
+        return new Response("ok", { status: 200 });
+      } catch (err) {
+        console.error(JSON.stringify({ message: "telegram_parse_error", error: err instanceof Error ? err.message : String(err) }));
+        return new Response("Bad Request", { status: 400 });
       }
     }
 
     if (url.pathname === "/setup" && request.method === "POST") {
-      if (!env.SETUP_KEY || request.headers.get("Authorization") !== `Bearer ${env.SETUP_KEY}`)
-        return new Response("Forbidden", { status: 403 });
-      const webhookUrl = `${(env.WORKER_URL || url.origin).replace(/\/$/, "")}/telegram`;
+      const authHeader = request.headers.get("Authorization") || "";
+      const provided = authHeader.startsWith("Bearer ") ? authHeader.slice(7) : "";
+      const valid = await verifySecret(provided, env.SETUP_KEY);
+      if (!valid) return new Response("Forbidden", { status: 403 });
+
+      const baseUrl = (env.WORKER_URL || url.origin).replace(/\/$/, "");
+      const webhookUrl = `${baseUrl}/telegram`;
       await telegram(env, "setMyCommands", { commands: BOT_COMMANDS });
       await telegram(env, "setMyDescription", { description: BOT_DESCRIPTION });
       await telegram(env, "setMyShortDescription", { short_description: BOT_SHORT_DESCRIPTION });
@@ -667,9 +1072,10 @@ export default {
         secret_token: env.WEBHOOK_SECRET,
         allowed_updates: ["message", "callback_query"]
       });
-      return json({ ok: true, webhook: webhookUrl });
+      console.log(JSON.stringify({ message: "webhook_configured", webhook: webhookUrl }));
+      return json({ ok: true, webhook: webhookUrl }, 200, origin);
     }
 
-    return json({ ok: true, service: "Mehnatkash Bot & Register API" }, 200, origin);
+    return json({ ok: true, service: "Mehnatkash 24/7 Bot & Register API" }, 200, origin);
   }
 };

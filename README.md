@@ -12,8 +12,8 @@
 |---|---|
 | `index.html` | O‘quv markazining zamonaviy, moslashuvchan (mobil + kompyuter) asosiy veb-sayti, kurslar filtri, to‘lov kalkulyatori va ro‘yxatdan o‘tish formasi |
 | `bot.py` | Python 3.10+ da yozilgan to‘liq funksional Telegram bot hamda lokal `/register` API serveri (tashqi `pip` kutubxonalarsiz ishlaydi) |
-| `worker.js` | Cloudflare Workers uchun 24/7 serverless Telegram Webhook va sayt `/register` API backendi |
-| `wrangler.toml` | Cloudflare Worker konfiguratsiya fayli |
+| `worker.js` | Cloudflare Workers uchun 24/7 serverless Telegram Webhook va sayt `/register` API backendi (`BOT_KV` xotirasi bilan) |
+| `wrangler.jsonc` | Cloudflare Worker va KV konfiguratsiya fayli |
 | `.github/workflows/pages.yml` | Har bir `main` push bo‘lganda saytni avtomatik GitHub Pages’ga chiqaruvchi GitHub Actions workflow |
 | `.env.example` | Lokal muhit o‘zgaruvchilari namunasi (`.env` fayli `.gitignore` orqali maxfiy saqlanadi) |
 
@@ -54,21 +54,11 @@ Bot foydalanuvchilarga quyidagi buyruqlar va qulay pastki menyu tugmalari orqali
 
 ---
 
-## ☁️ Cloudflare Workers orqali 24/7 bulutda ishlatish (ixtiyoriy)
+## ☁️ 24/7 Cloudflare Workers holati (Faol)
 
-Kompyuter o‘chiq paytda ham bot va sayt formasi to‘g‘ridan-to‘g‘ri API orqali 24/7 ishlashi uchun:
+Bot va saytning `/register` API xizmati **Cloudflare Workers** hamda **Workers KV (`BOT_KV`)** bulutida 24/7 rejimda ishlab turibdi (kompyuter o‘chiq paytda ham uzluksiz ishlaydi):
 
-1. Cloudflare Dashboard → **Workers & Pages → Create Worker** bo‘limiga `worker.js` kodini joylang va deploy qiling.
-2. Worker → **Settings → Variables and Secrets** bo‘limiga quyidagilarni kiriting:
-   - `BOT_TOKEN` *(Secret)* — BotFather tokeni
-   - `ADMIN_CHAT_ID` *(Secret)* — Botda `/id` bosganda chiqqan Chat ID (bir nechta bo‘lsa vergul bilan)
-   - `SETUP_KEY` *(Secret)* — O‘zingiz tanlagan maxfiy kalit
-   - `WEBHOOK_SECRET` *(Secret)* — Lotin harflari va raqamlardan iborat maxfiy satr
-   - `SITE_ORIGIN` *(Variable)* — `https://azizbekce.github.io`
-   - `SITE_URL` *(Variable)* — `https://azizbekce.github.io/mehnatkash/`
-   - `WORKER_URL` *(Variable)* — Worker manzili (`https://...workers.dev`)
-3. Webhook va komandalarni faollashtirish uchun PowerShell’da bir marta chaqiring:
-   ```powershell
-   Invoke-RestMethod -Method Post -Uri "https://<worker-manzili>.workers.dev/setup" -Headers @{ Authorization = "Bearer <SETUP_KEY>" }
-   ```
-4. `index.html` ichidagi `API_URL` qatoriga `https://<worker-manzili>.workers.dev/register` manzilini yozib GitHub’ga push qiling. *(Worker ulanmagan holatda ham sayt formasi avtomatik ravishda Telegram bot tasdiqlash oynasi orqali arizalarni bexato yetkazadi!)*
+- **Worker API manzili:** `https://mehnatkash-regist-bot-worker.mehnatkash.workers.dev`
+- **Holatni tekshirish:** `https://mehnatkash-regist-bot-worker.mehnatkash.workers.dev/health`
+- **Sayt arizalari endpointi:** `POST https://mehnatkash-regist-bot-worker.mehnatkash.workers.dev/register`
+- **Telegram Webhook:** `POST https://mehnatkash-regist-bot-worker.mehnatkash.workers.dev/telegram`
