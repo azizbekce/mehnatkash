@@ -1,0 +1,20 @@
+# Maxfiy kalitlar va lokal sozlamalar (GitHub'ga HECH QACHON yuklanmaydi)
+.env
+.env.*
+!.env.example
+.dev.vars
+
+# Lokal ma'lumotlar bazasi va loglar
+data/
+*.log
+
+# Python va Node kesh fayllari
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+node_modules/
+.wrangler/
+
+# GitHub Pages vaqtinchalik build papkasi
+_site/
